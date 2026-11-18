@@ -1,0 +1,22 @@
+{
+  "wake_engine": "openwakeword",
+  "wake_threshold": 0.2,
+  "whisper_model": "base.en",
+  "whisper_device": "cpu",
+  "mic_device": null,
+  "mic_gain": 1.0,
+  "min_speech_rms": 250.0,
+  "end_silence_sec": 0.7,
+  "listen_window_sec": 6.0,
+  "speak_actions": false,
+  "speak_errors": true,
+  "voice_rate": 2,
+  "beeps": true,
+  "confirm_end_turn_with_energy": true,
+  "combat_mode_default": false,
+  "always_listen_default": false,
+  "handsfree_max_words": 12,
+  "handsfree_min_confidence": 0.8,
+  "ally_nicknames": {},
+  "api_url": "http://localhost:57541"
+}

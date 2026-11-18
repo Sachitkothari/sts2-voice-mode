@@ -1,0 +1,11 @@
+.venv/
+.pytest_cache/
+__pycache__/
+*.pyc
+jarvis.log
+save_backups/
+.claude/
+mod/bin/
+mod/obj/
+mod/CommunicationMod/
+mod/sts2-decompiled/

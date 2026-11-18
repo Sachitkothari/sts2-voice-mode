@@ -1,0 +1,8 @@
+sounddevice
+numpy
+openwakeword
+faster-whisper
+rapidfuzz
+requests
+pywin32
+pytest
