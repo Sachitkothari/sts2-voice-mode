@@ -27,6 +27,8 @@ class SimFight:
 
     def act(self, a):
         self.sent.append(a)
+        if a["type"] == "end_turn":
+            return True, "Turn ended"
         c = self.s["combat"]
         card = c["hand"][a["cardIndex"]]
         if card["cost"] > c["energy"]:
@@ -67,8 +69,8 @@ def test_stops_when_out_of_energy():
     s = copy.deepcopy(COMBAT)
     s["combat"]["energy"] = 1
     sim, said = run("two strikes on jaw worm", s)
-    assert len(sim.sent) == 1
-    assert said == ["Played 1 Strike. Out of energy."]
+    assert sim.sent[1:] == [{"type": "end_turn"}]  # 0 energy, no 0-cost card -> turn ends
+    assert said == ["Out of energy. Turn ended."]
 
 
 def test_stops_when_target_dies():

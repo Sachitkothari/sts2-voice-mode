@@ -5,6 +5,7 @@ Everything here is pure (no audio, no network), so it is unit-tested in tests/te
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -36,7 +37,6 @@ class Result:
 @dataclass
 class ParserConfig:
     ally_nicknames: dict[str, str] = field(default_factory=dict)  # spoken nickname -> in-game player name
-    confirm_end_turn_with_energy: bool = True
     name_cutoff: float = 62.0
 
 
@@ -366,15 +366,9 @@ def _combat(tokens: list[str], state: dict, cfg: ParserConfig) -> Result:
     avail = _available(state)
     p = _phrase(tokens)
 
-    if p in {"end turn", "end my turn", "end the turn", "pass", "pass turn", "done", "finish turn", "turn over",
-             "end", "and turn", "in turn", "end turn now"}:
+    if p in END_TURN_PHRASES:
         if "end_turn" not in avail:
             return Result(INFO, speech="You can't end the turn right now.")
-        playable = [c for c in hand if c.get("playable") and c.get("cost") not in (None,) and
-                    (c.get("cost") == "X" or (isinstance(c.get("cost"), int) and c["cost"] <= combat.get("energy", 0)))]
-        if cfg.confirm_end_turn_with_energy and combat.get("energy", 0) > 0 and playable:
-            return Result(CONFIRM, [{"type": "end_turn"}],
-                          speech=f"You still have {combat['energy']} energy. End turn?")
         return Result(ACTION, [{"type": "end_turn"}], speech="End turn")
 
     # Potions: "potion 1 on enemy 2", "drink fire potion", "use potion two"
@@ -409,6 +403,8 @@ def _combat(tokens: list[str], state: dict, cfg: ParserConfig) -> Result:
     body = tokens[1:] if tokens and tokens[0] in PLAY_VERBS else tokens
     if not body:
         return Result(NONE)
+    if (r := _play_all(body, hand, combat, avail, cfg)) is not None:
+        return r
     names = [c.get("name", "") for c in hand]
     count, body = _parse_count(body)
     if count is not None:
@@ -434,6 +430,180 @@ def _combat(tokens: list[str], state: dict, cfg: ParserConfig) -> Result:
         return ask
     return Result(ACTION, [action], speech=card.get("name", "card") + _describe_target(action, combat),
                   confidence=score / 100.0)
+
+
+END_TURN_PHRASES = {"end turn", "end my turn", "end the turn", "pass", "pass turn", "done", "finish turn",
+                    "turn over", "end", "and turn", "in turn", "end turn now"}
+HAND_WORDS = {"my", "the", "cards", "card", "of", "whole", "entire", "hand", "in", "your", "these", "them"}
+TARGET_SEPS = {"on", "at", "onto", "targeting", "against", "into"}
+
+
+def _play_all(body: list[str], hand: list[dict], combat: dict, avail: set[str], cfg: ParserConfig) -> Result | None:
+    """'play all cards', 'play everything', 'play my hand', 'play all on the jaw worm'.
+    Returns None if this isn't a play-all command ('play all strikes' is a repeat, handled elsewhere)."""
+    cut = next((i for i, t in enumerate(body) if t in TARGET_SEPS and i > 0), None)
+    words, tgt_tokens = (body[:cut], body[cut + 1:]) if cut is not None else (body, None)
+    rest = [t for t in words if t not in HAND_WORDS]
+    if not (rest in (["all"], ["everything"], ["every"]) or (not rest and "hand" in words)):
+        return None
+    if "play_card" not in avail:
+        return Result(INFO, speech="You can't play cards right now.")
+    playable = [c for c in hand if c.get("playable", True)]
+    if not playable:
+        return Result(INFO, speech="You can't play any of your cards right now.")
+    action: Action = {"type": "play_all"}
+    tgt = _resolve_target(tgt_tokens, combat, cfg) if tgt_tokens else None
+    if tgt_tokens and tgt is None:
+        return Result(INFO, speech=f"I didn't catch the target {_phrase(tgt_tokens)}.")
+    if tgt is not None and tgt.kind == "ally":
+        action["allyIndex"] = tgt.index
+    needs_enemy = any(c.get("targetType") in ("AnyEnemy", "TargetedNoCreature") for c in playable)
+    if needs_enemy or (tgt is not None and tgt.kind == "enemy"):
+        ask = _apply_target(action, "AnyEnemy", tgt if tgt is None or tgt.kind == "enemy" else None, combat,
+                            "All cards")
+        if ask:
+            return ask
+    return Result(ACTION, [action], speech="All cards" + _describe_target(action, combat))
+
+
+# ---------------------------------------------------------------------------- queued commands
+
+QUEUE_SEPS = {"then", "and", "also", "plus"}
+
+
+def _split_segments(tokens: list[str], names: list[str] = ()) -> list[list[str]]:
+    """'strike then defend and bash' -> [['strike'], ['defend'], ['bash']]. Commas were turned into 'then'.
+    An 'and' inside a card name from `names` ('sword and board') doesn't split."""
+    keep: set[int] = set()
+    for name in names:
+        nt = tokenize(name)
+        if "and" in nt:
+            for s in range(len(tokens) - len(nt) + 1):
+                if tokens[s:s + len(nt)] == nt:
+                    keep.update(s + j for j, w in enumerate(nt) if w == "and")
+    segs, cur, i = [], [], 0
+    while i < len(tokens):
+        t = tokens[i]
+        nxt = tokens[i + 1] if i + 1 < len(tokens) else ""
+        if i in keep:
+            cur.append(t)
+            i += 1
+            continue
+        if t in QUEUE_SEPS or (t == "after" and nxt == "that") or (t == "followed" and nxt == "by"):
+            if cur:
+                segs.append(cur)
+            cur = []
+            i += 2 if t in ("after", "followed") else 1
+            continue
+        cur.append(t)
+        i += 1
+    if cur:
+        segs.append(cur)
+    return segs
+
+
+def _queue_item(action: Action, hand: list[dict]) -> Action | None:
+    t = action.get("type")
+    targets = {k: action[k] for k in ("targetIndex", "allyIndex", "self") if k in action}
+    if t == "play_card":
+        card = hand[action["cardIndex"]]
+        return {"name": normalize_name(card.get("name", "")), "display": card.get("name", "card"), "count": 1,
+                **targets}
+    if t == "play_card_repeat":
+        return {"name": action["name"], "display": action.get("display", action["name"]), "count": action["count"],
+                **targets}
+    if t == "use_potion":
+        return {"potion": action, "display": "potion"}
+    return None
+
+
+def _result_card_name(r: Result, hand: list[dict]) -> str:
+    a = r.actions[0] if r.actions else (r.followup or {}).get("action") or {}
+    if "cardIndex" in a and a["cardIndex"] < len(hand):
+        return normalize_name(hand[a["cardIndex"]].get("name", ""))
+    return a.get("name", "")
+
+
+def _combat_queue(text: str, state: dict, cfg: ParserConfig) -> Result | None:
+    """Several commands in one sentence: 'play strike, defend, and bludgeon', 'bash on jaw worm then strike and
+    end turn'. Returns None when the sentence holds only one command."""
+    raw = re.sub(r"[,;.!?]", " then ", text)
+    tokens, _ = strip_wake(tokenize(raw))
+    combat = state.get("combat") or {}
+    hand = combat.get("hand") or []
+    segs = _split_segments(tokens, [c.get("name", "") for c in hand])
+    if len(segs) < 2:
+        return None
+
+    parsed: list[tuple[list[str], Result]] = []
+    carry: list[str] = []
+    for seg in segs:
+        seg = carry + seg
+        carry = []
+        if not clean(seg):  # "okay, play strike" -> drop the "okay"
+            continue
+        if clean(seg) == ["turn"]:  # "strike and end turn" -> "...and" + "turn" when 'end' is misheard
+            seg = ["end", "turn"]
+        if len(clean(seg)) == 1 and clean(seg)[0] in PLAY_VERBS:  # "play, strike, defend"
+            carry = seg
+            continue
+        r = _combat(clean(seg), state, cfg)
+        if r.kind in (NONE, INFO) and parsed:
+            # Maybe the split was wrong: a comma before the target ("bash, on the jaw worm"), or 'and' inside a
+            # card's name. Only then join it to the previous piece; otherwise "defend and whirlwind" would
+            # quietly become just "defend".
+            joined = parsed[-1][0] + ["and"] + seg
+            r2 = _combat(clean(joined), state, cfg)
+            if r2.kind not in (NONE, INFO) and (
+                    seg[0] in TARGET_SEPS | {"with", "using"} or " and " in f" {_result_card_name(r2, hand)} "):
+                parsed[-1] = (joined, r2)
+                continue
+        parsed.append((seg, r))
+    if len(parsed) < 2:
+        return None  # really one command (e.g. "okay, play strike"): parse it the normal way
+
+    items: list[Action] = []
+    end_turn = False
+    confidence = 1.0
+    for n, (seg, r) in enumerate(parsed):
+        confidence = min(confidence, r.confidence)
+        if r.kind == ACTION and r.actions and r.actions[0].get("type") == "end_turn":
+            if n != len(parsed) - 1:
+                return Result(INFO, speech="Say end turn last.")
+            end_turn = True
+            continue
+        if r.kind == ACTION and r.actions and (item := _queue_item(r.actions[0], hand)):
+            if item.get("potion"):
+                item["display"] = _phrase(clean(seg))
+            items.append(item)
+            continue
+        if r.kind == CLARIFY and (r.followup or {}).get("expect") == "enemy":
+            item = _queue_item(r.followup["action"], hand)
+            if item:
+                item["needs_enemy"] = True
+                items.append(item)
+                continue
+        if r.kind == CLARIFY:
+            return Result(INFO, speech=r.speech.rstrip("?") + "? Say the card with its target.")
+        if r.kind == NONE:
+            return Result(NONE, speech=r.speech or f"I didn't understand {_phrase(seg)}.", confidence=0.0)
+        return r  # an INFO refusal, e.g. "You can't play Defend right now."
+    if not items:
+        return Result(ACTION, [{"type": "end_turn"}], speech="End turn") if end_turn else None
+
+    displays = [(f"{it['count']} " if it.get("count", 1) > 1 else "") + it["display"] for it in items]
+    speech = ", ".join(displays) + (", end turn" if end_turn else "")
+    queue: Action = {"type": "play_queue", "items": items, "end_turn": end_turn}
+    # A targeted card with no target said uses the enemy named for another card in the same sentence.
+    explicit = [it["targetIndex"] for it in items if "targetIndex" in it and not it.get("needs_enemy")]
+    if any(it.get("needs_enemy") for it in items):
+        if explicit:
+            queue["targetIndex"] = explicit[0]
+        else:
+            return Result(CLARIFY, speech=f"{', '.join(displays)} on which enemy?",
+                          followup={"expect": "enemy", "action": queue, "target_type": "AnyEnemy",
+                                    "what": speech})
+    return Result(ACTION, [queue], speech=speech, confidence=confidence)
 
 
 def _find_card_and_target(body: list[str], names: list[str], combat: dict, cfg: ParserConfig):
@@ -781,6 +951,8 @@ def parse(text: str, state: dict, cfg: ParserConfig | None = None) -> Result:
     looks_like_question = tokens[0] in {"what", "what's", "whats", "read", "tell", "how", "which", "list", "check",
                                         "who", "where", "say", "describe"} or ("hand" in tokens and tokens[0] not in PLAY_VERBS)
     if looks_like_question and (r := _info(tokens, state)) is not None:
+        return r
+    if handler is _combat and (r := _combat_queue(text, state, cfg)) is not None:
         return r
     if handler is not None:
         r = handler(tokens, state, cfg)

@@ -107,17 +107,12 @@ def test_single_enemy_needs_no_target():
     assert one("play bash", s) == {"type": "play_card", "cardIndex": 2, "targetIndex": 0}
 
 
-def test_end_turn_confirms_when_energy_left():
-    r = parse("Jarvis end turn", COMBAT)
-    assert r.kind == CONFIRM and r.actions == [{"type": "end_turn"}]
-    assert yes_no("yes") == "yes" and yes_no("no") == "no" and yes_no("play strike") is None
-
-
-def test_end_turn_without_energy_is_immediate():
+def test_end_turn_is_immediate_even_with_energy_left():
+    assert one("Jarvis end turn", COMBAT) == {"type": "end_turn"}
     s = copy.deepcopy(COMBAT)
     s["combat"]["energy"] = 0
     assert one("end my turn", s) == {"type": "end_turn"}
-    assert one("end turn", COMBAT, ParserConfig(confirm_end_turn_with_energy=False)) == {"type": "end_turn"}
+    assert yes_no("yes") == "yes" and yes_no("no") == "no" and yes_no("play strike") is None
 
 
 def test_unplayable_and_unknown_cards():

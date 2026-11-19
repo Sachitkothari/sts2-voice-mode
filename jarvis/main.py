@@ -30,8 +30,7 @@ class Controller:
         self.backend = backend
         self.say = say
         self.beep = beep
-        self.pcfg = ParserConfig(ally_nicknames=cfg.ally_nicknames,
-                                 confirm_end_turn_with_energy=cfg.confirm_end_turn_with_energy)
+        self.pcfg = ParserConfig(ally_nicknames=cfg.ally_nicknames)
         self.pending: dict | None = None      # {"confirm": [actions]} or {"followup": {...}}
         self.combat_mode = cfg.combat_mode_default
         self.always_listen = cfg.always_listen_default
@@ -98,6 +97,12 @@ class Controller:
         if len(actions) == 1 and actions[0].get("type") == "play_card_repeat":
             self.play_repeat(actions[0], speech, state)
             return
+        if len(actions) == 1 and actions[0].get("type") == "play_queue":
+            self.play_queue(actions[0], speech, state)
+            return
+        if len(actions) == 1 and actions[0].get("type") == "play_all":
+            self.play_all(actions[0], speech, state)
+            return
         for i, action in enumerate(actions):
             try:
                 ok, msg = self.backend.act(action)
@@ -115,6 +120,8 @@ class Controller:
         self.beep("ok")
         if self.cfg.speak_actions and speech:
             self.say(speech)
+        if any(a.get("type") == "play_card" for a in actions):
+            self.auto_end_turn()
 
     def play_repeat(self, rep: dict, speech: str, state: dict):
         """Plays several copies of one card ("two strikes on jaw worm"). The hand and enemy positions shift
@@ -161,11 +168,231 @@ class Controller:
             self.beep("ok")
             if self.cfg.speak_actions and speech:
                 self.say(speech)
+        else:
+            self.beep("ok" if played else "error")
+            if played == want:  # asked for more copies than were in hand
+                reason = f"You only had {want}."
+            if not (played and reason == "Out of energy."):  # auto end turn will say it
+                self.say(f"Played {played} {display if played == 1 else plural}. {reason}".strip())
+        if played:
+            self.auto_end_turn()
+
+    # ------------------------------------------------------------------ several cards in one command
+    # Hand positions shift after every play, so each card is looked up again by name in the fresh state, and
+    # enemies are followed by their stable id.
+
+    def _fresh_state(self) -> dict:
+        return getattr(self.backend, "last_state", None) or self.backend.state()
+
+    @staticmethod
+    def _freeze_enemy(spec: dict, state: dict) -> dict:
+        """{'targetIndex': 1} -> {'targetId': <that enemy's id>} so it survives enemies dying or moving."""
+        out = {k: spec[k] for k in ("allyIndex", "self") if k in spec}
+        if "targetIndex" in spec:
+            enemies = (state.get("combat") or {}).get("enemies") or []
+            ti = spec["targetIndex"]
+            eid = enemies[ti].get("id") if ti < len(enemies) else None
+            out["targetId" if eid is not None else "targetIndex"] = eid if eid is not None else ti
+        return out
+
+    @staticmethod
+    def _live_enemy(spec: dict, state: dict) -> dict | None:
+        """The enemy target to send now, or None if the chosen enemy is dead and it's unclear who to hit instead.
+        If only one enemy is left, it is used."""
+        enemies = (state.get("combat") or {}).get("enemies") or []
+        if "targetId" in spec and any(e.get("id") == spec["targetId"] for e in enemies):
+            return {"targetId": spec["targetId"]}
+        if "targetIndex" in spec and "targetId" not in spec and spec["targetIndex"] < len(enemies):
+            return {"targetIndex": spec["targetIndex"]}
+        if len(enemies) == 1:
+            eid = enemies[0].get("id")
+            return {"targetId": eid} if eid is not None else {"targetIndex": 0}
+        return None
+
+    @staticmethod
+    def _blocked(st: dict) -> str | None:
+        """Why we must stop playing cards, or None if we can keep going."""
+        if st.get("context") != "combat":
+            return ""
+        if (st.get("overlay") or {}).get("type"):
+            return "The game is asking you to choose something."
+        return None
+
+    def auto_end_turn(self) -> bool:
+        """After a card play: if energy is 0 and no playable 0-cost card is left, end the turn.
+        Returns True if the turn was ended."""
+        if not self.cfg.auto_end_turn:
+            return False
+        try:
+            st = self._fresh_state()
+        except GameUnavailable:
+            return False
+        if self._blocked(st) is not None:
+            return False
+        combat = st.get("combat") or {}
+        if combat.get("energy") != 0:
+            return False
+        if any(c.get("cost") == 0 and c.get("playable", True) for c in combat.get("hand") or []):
+            return False
+        try:
+            ok, msg = self.backend.act({"type": "end_turn"})
+        except GameUnavailable:
+            return False
+        log.info("auto end_turn -> %s %s", ok, msg)
+        if ok:
+            self.say("Out of energy. Turn ended.")
+        return ok
+
+    def play_queue(self, q: dict, speech: str, state: dict):
+        """'Play strike, defend, and bludgeon': plays each in order. A card that can't be played (no energy, not
+        in hand, target dead) is skipped and the rest still play."""
+        from .textnorm import normalize_name
+
+        default = self._freeze_enemy(q, state)
+        played: list[str] = []
+        skipped: list[str] = []
+        stop = None
+        st = state
+        for item in q["items"]:
+            if stop is not None:
+                break
+            if "potion" in item:
+                try:
+                    ok, msg = self.backend.act(item["potion"])
+                except GameUnavailable:
+                    self.say("Lost connection to the game.")
+                    return
+                log.info("queue potion %s -> %s %s", item["potion"], ok, msg)
+                (played if ok else skipped).append(item["display"] if ok else f"{item['display']}: {_friendly_error(msg)}")
+                if ok:
+                    time.sleep(0.15)
+                    st = self._fresh_state()
+                continue
+            spec = default if item.get("needs_enemy") else self._freeze_enemy(item, state)
+            display = item["display"]
+            for _ in range(item.get("count", 1)):
+                if (stop := self._blocked(st)) is not None:
+                    break
+                hand = (st.get("combat") or {}).get("hand") or []
+                copies = [i for i, c in enumerate(hand) if normalize_name(c.get("name", "")) == item["name"]]
+                playable = [i for i in copies if hand[i].get("playable", True)]
+                if not playable:
+                    skipped.append(f"{display}: {'not enough energy' if copies else 'not in your hand'}")
+                    break
+                card = hand[playable[0]]
+                target = {k: spec[k] for k in ("allyIndex", "self") if k in spec}
+                if card.get("targetType") in ("AnyEnemy", "TargetedNoCreature"):
+                    enemy = self._live_enemy(spec, st)
+                    if enemy is None:
+                        skipped.append(f"{display}: the target is dead")
+                        break
+                    target.update(enemy)
+                try:
+                    ok, msg = self.backend.act({"type": "play_card", "cardIndex": playable[0], **target})
+                except GameUnavailable:
+                    self.say("Lost connection to the game.")
+                    return
+                log.info("queue %s -> %s %s", display, ok, msg)
+                if not ok:
+                    skipped.append(f"{display}: {_friendly_error(msg)}")
+                    break
+                played.append(display)
+                time.sleep(0.15)
+                st = self._fresh_state()
+
+        ended = False
+        if q.get("end_turn") and stop is None:
+            try:
+                ok, msg = self.backend.act({"type": "end_turn"})
+            except GameUnavailable:
+                self.say("Lost connection to the game.")
+                return
+            log.info("queue end_turn -> %s %s", ok, msg)
+            ended = ok
+            if not ok:
+                skipped.append(f"end turn: {_friendly_error(msg)}")
+
+        if not skipped and not stop:
+            self.beep("ok")
+            if self.cfg.speak_actions and speech:
+                self.say(speech)
+            if played and not ended:
+                self.auto_end_turn()
             return
+        self.beep("ok" if played or ended else "error")
+        parts = [f"Played {_join(played)}." if played else "Played nothing."]
+        parts += [s[0].upper() + s[1:] + "." for s in skipped]
+        if stop:
+            parts.append(stop)
+        if ended:
+            parts.append("Turn ended.")
+        self.say(" ".join(parts))
+        if played and not ended and not stop:
+            self.auto_end_turn()
+
+    def play_all(self, a: dict, speech: str, state: dict):
+        """'Play all cards': plays every card you can, left to right, until nothing playable is left.
+        X-cost cards go last so they get whatever energy remains."""
+        from .textnorm import normalize_name
+
+        spec = self._freeze_enemy(a, state)
+        played: list[str] = []
+        given_up: set[str] = set()  # card names the game refused or that have no valid target
+        stop = None
+        st = state
+        for _ in range(40):
+            if (stop := self._blocked(st)) is not None:
+                break
+            combat = st.get("combat") or {}
+            hand = combat.get("hand") or []
+            allies = combat.get("allies") or []
+            order = sorted(range(len(hand)), key=lambda i: (hand[i].get("cost") == "X", i))
+            choice = None
+            for i in order:
+                card = hand[i]
+                name = normalize_name(card.get("name", ""))
+                if not card.get("playable", True) or name in given_up:
+                    continue
+                tt = card.get("targetType")
+                if tt in ("AnyEnemy", "TargetedNoCreature"):
+                    target = self._live_enemy(spec, st)
+                elif tt == "AnyAlly":
+                    target = ({"allyIndex": spec["allyIndex"]} if "allyIndex" in spec
+                              else {"allyIndex": 0} if len(allies) == 1 else None)
+                elif tt == "AnyPlayer":
+                    target = {"allyIndex": spec["allyIndex"]} if "allyIndex" in spec else {"self": True}
+                else:
+                    target = {}
+                if target is None:
+                    given_up.add(name)
+                    continue
+                choice = (i, card, target)
+                break
+            if choice is None:
+                break
+            i, card, target = choice
+            try:
+                ok, msg = self.backend.act({"type": "play_card", "cardIndex": i, **target})
+            except GameUnavailable:
+                self.say("Lost connection to the game.")
+                return
+            log.info("play all %s -> %s %s", card.get("name"), ok, msg)
+            if not ok:
+                given_up.add(normalize_name(card.get("name", "")))
+                continue
+            played.append(card.get("name", "card"))
+            time.sleep(0.15)
+            st = self._fresh_state()
+
         self.beep("ok" if played else "error")
-        if played == want:  # asked for more copies than were in hand
-            reason = f"You only had {want}."
-        self.say(f"Played {played} {display if played == 1 else plural}. {reason}".strip())
+        if not played:
+            self.say(stop or "Nothing could be played.")
+        elif stop:
+            self.say(f"Played {len(played)} cards. {stop}")
+        elif self.cfg.speak_actions:
+            self.say(f"Played {len(played)} cards.")
+        if played and not stop:
+            self.auto_end_turn()
 
     def meta(self, r: Result):
         if r.meta == "cancel":
@@ -216,6 +443,10 @@ class Controller:
             return self.backend.state().get("context") == "combat"
         except GameUnavailable:
             return False
+
+
+def _join(words: list[str]) -> str:
+    return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
 
 
 def _friendly_error(msg: str) -> str:

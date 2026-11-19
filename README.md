@@ -30,7 +30,10 @@ Play Slay the Spire 2 with your voice. Two pieces work together:
 - **Several copies at once:** "play two strikes on the jaw worm", "three defends", "both strikes", "all my strikes", "strike twice", "defend 3 times". Jarvis plays them one after another on the same enemy. It stops early, and tells you why, if you run out of energy, the enemy dies, or you don't have that many.
 - Cards and enemies are numbered **1, 2, 3 from left to right**. "left", "middle", "right" and "last" also work.
 - If you leave out a needed target ("play bash" with 3 enemies), Jarvis asks "on which enemy?". Just answer "two" or "jaw worm"; no wake word is needed.
-- **"end turn"** with energy left asks first. Answer "yes" or "no".
+- **Several cards in one sentence:** "play strike, defend, and bash", "bash on jaw worm then strike and end turn", "one and three". Jarvis plays them in the order you said. A card you can't afford (or whose target died) is skipped, the rest still play, and Jarvis tells you what it skipped. A card without a target uses the enemy you named for another card in the same sentence ("bash on jaw worm, then strike"). If you named no enemy, it asks once. If you add "end turn", say it last.
+- **"play all cards"** (or "play everything", "play my hand", "play all on jaw worm") plays every card you can, left to right, until you're out of energy. X-cost cards go last. With several enemies and no target said, it asks which enemy once. It stops if the game asks you to choose a card.
+- **"end turn"** ends the turn right away, even with energy left.
+- **Automatic end turn:** when a card you play brings your energy to 0 and you have no playable 0-cost card left, Jarvis ends the turn for you and says "Out of energy. Turn ended." To turn this off, set `"auto_end_turn": false` in config.json.
 - **"Jarvis, combat mode"**: no wake word needed during fights, including the reward screens after them. Elsewhere you say "Jarvis" as normal, and it turns back on by itself at the next fight. Turn it off with "combat mode off".
 - **"Jarvis, always listen"**: no wake word needed on any screen. Turn it off with "always listen off".
 - "Jarvis, stop listening" turns both modes off. Without the wake word, Jarvis only acts on short sentences that clearly match something on screen, so it ignores ordinary conversation. Saying "Jarvis" still works in both modes. To start a mode automatically, set `combat_mode_default` or `always_listen_default` to `true` in `config.json`.
@@ -49,7 +52,7 @@ On first start, Jarvis asks you to say "Jarvis, play strike on the jaw worm". It
 - `min_speech_rms`: raise it if background noise counts as speech
 - `whisper_model`: `tiny.en` (fastest), `base.en` (default), `small.en` (most accurate)
 - `speak_actions`: `true` makes Jarvis say "Bash on Jaw Worm" after each action
-- `confirm_end_turn_with_energy`, `combat_mode_default`
+- `combat_mode_default`, `always_listen_default`
 
 ## Your progress with mods on
 With any mod enabled, the game uses a separate "modded" save slot. To bring your normal progress into it, close the game and run **`restore_progress.bat`** once. It backs up all saves to `save_backups\` and copies your unlocks and run history into the modded slot, both locally and in Steam Cloud. The game's own first-time copy gets undone by its cloud sync. Progress you make while modded stays in the modded slot.

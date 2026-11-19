@@ -30,9 +30,9 @@ class Config:
     voice_rate: int = 2             # Windows voice speed, -10..10
     beeps: bool = True
     # Gameplay
-    confirm_end_turn_with_energy: bool = True
     combat_mode_default: bool = False   # combat mode = no wake word needed during combat
     always_listen_default: bool = False  # always listen = no wake word needed on any screen
+    auto_end_turn: bool = True           # end the turn when energy hits 0 and no 0-cost card is playable
     handsfree_max_words: int = 12        # without the wake word, longer sentences are treated as chatter
     handsfree_min_confidence: float = 0.8
     ally_nicknames: dict[str, str] = field(default_factory=dict)  # {"alex": "AlexSteamName"}
