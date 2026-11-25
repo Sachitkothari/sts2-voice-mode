@@ -14,6 +14,7 @@
   "beeps": true,
   "combat_mode_default": false,
   "always_listen_default": false,
+  "auto_end_turn": true,
   "handsfree_max_words": 12,
   "handsfree_min_confidence": 0.8,
   "ally_nicknames": {},
