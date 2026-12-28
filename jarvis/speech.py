@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import queue
+import sys
 import threading
 import winsound
+from pathlib import Path
 
 import numpy as np
 
@@ -17,10 +19,11 @@ class WakeWord:
     def __init__(self, threshold: float):
         import openwakeword
         from openwakeword.model import Model
-        try:
-            openwakeword.utils.download_models(["hey_jarvis"])
-        except Exception:
-            pass  # already downloaded / offline
+        if not getattr(sys, "frozen", False):  # the downloadable app ships with the models
+            try:
+                openwakeword.utils.download_models(["hey_jarvis"])
+            except Exception:
+                pass  # already downloaded / offline
         self.model = Model(wakeword_models=["hey_jarvis"], inference_framework="onnx")
         self.threshold = threshold
         self._cooldown = 0  # frames (80 ms each) to ignore after a detection
@@ -41,6 +44,9 @@ class Transcriber:
     def __init__(self, model_name: str, device: str):
         from faster_whisper import WhisperModel
         compute = "float16" if device == "cuda" else "int8"
+        bundled = Path(getattr(sys, "_MEIPASS", "")) / "whisper" / model_name
+        if getattr(sys, "frozen", False) and bundled.is_dir():
+            model_name = str(bundled)
         self.model = WhisperModel(model_name, device=device, compute_type=compute)
 
     def transcribe(self, audio: np.ndarray, hints: str = "") -> str:

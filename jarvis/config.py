@@ -2,10 +2,15 @@
 from __future__ import annotations
 
 import json
+import os
+import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-CONFIG_PATH = Path(__file__).resolve().parent.parent / "config.json"
+# The downloadable app keeps its files in %LOCALAPPDATA%\JarvisSTS2, so updating or reinstalling doesn't lose them.
+FROZEN = getattr(sys, "frozen", False)
+DATA_DIR = Path(os.environ["LOCALAPPDATA"]) / "JarvisSTS2" if FROZEN else Path(__file__).resolve().parent.parent
+CONFIG_PATH = DATA_DIR / "config.json"
 
 
 @dataclass
@@ -37,6 +42,7 @@ class Config:
     handsfree_min_confidence: float = 0.8
     ally_nicknames: dict[str, str] = field(default_factory=dict)  # {"alex": "AlexSteamName"}
     api_url: str = "http://localhost:57541"
+    game_dir: str = ""                   # only needed if the app can't find the game through Steam
 
 
 def load() -> Config:
@@ -53,4 +59,5 @@ def load() -> Config:
 
 
 def save(cfg: Config) -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
     CONFIG_PATH.write_text(json.dumps(asdict(cfg), indent=2), encoding="utf-8")

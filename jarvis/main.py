@@ -10,14 +10,13 @@ import argparse
 import logging
 import sys
 import time
-from pathlib import Path
 
 from . import config as config_mod
 from .backend import ApiBackend, GameUnavailable
 from .parser import (ACTION, CLARIFY, CONFIRM, INFO, META, NONE, ParserConfig, Result, parse,
                      resolve_followup, speech_hints, yes_no)
 
-LOG_PATH = Path(__file__).resolve().parent.parent / "jarvis.log"
+LOG_PATH = config_mod.DATA_DIR / "jarvis.log"
 log = logging.getLogger("jarvis")
 
 
@@ -524,7 +523,7 @@ def run_voice(cfg, force_calibrate=False):
     backend = ApiBackend(cfg.api_url)
     ctl = Controller(cfg, backend, say=fb.say, beep=fb.beep, last_spoken=lambda: fb.last_spoken)
 
-    print(f"Loading speech model {cfg.whisper_model} (first run downloads it) ...")
+    print(f"Loading speech model {cfg.whisper_model} ...")
     stt = Transcriber(cfg.whisper_model, cfg.whisper_device)
     wake = WakeWord(cfg.wake_threshold) if cfg.wake_engine == "openwakeword" else None
     if force_calibrate or cfg.mic_gain <= 0:

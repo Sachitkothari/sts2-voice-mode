@@ -114,11 +114,31 @@ public class ShopHandler : IContextHandler
         if (!entry.EnoughGold)
             return ActionResult.Error("Not enough gold");
 
-        await GodotMainThread.RunAsync(() => MegaCrit.Sts2.Core.Runs.RunManager.Instance.MerchantSynchronizer.PurchaseLocalEntry(entry));
+        await GodotMainThread.RunAsync(() => Purchase(entry, inv));
         await Task.Delay(300);
 
         Plugin.Log($"Bought shop item {itemIndex}");
         return ActionResult.Ok("Item purchased");
+    }
+
+    /// <summary>
+    /// Game 0.113+ buys through RunManager.MerchantSynchronizer; 0.111 has no such class and buys through the entry
+    /// itself. Looked up by name so that one build of the mod works on both.
+    /// </summary>
+    private static void Purchase(MerchantEntry entry, MerchantInventory inv)
+    {
+        var run = MegaCrit.Sts2.Core.Runs.RunManager.Instance;
+        var sync = run.GetType().GetProperty("MerchantSynchronizer")?.GetValue(run);
+        if (sync != null)
+        {
+            var buy = sync.GetType().GetMethod("PurchaseLocalEntry", new[] { typeof(MerchantEntry) })
+                      ?? throw new MissingMethodException("MerchantSynchronizer.PurchaseLocalEntry");
+            buy.Invoke(sync, new object[] { entry });
+            return;
+        }
+        var oldBuy = typeof(MerchantEntry).GetMethod("OnTryPurchaseWrapper", new[] { typeof(MerchantInventory), typeof(bool) })
+                     ?? throw new MissingMethodException("MerchantEntry.OnTryPurchaseWrapper");
+        oldBuy.Invoke(entry, new object[] { inv, false });
     }
 
     private async Task<string> ShopLeave()

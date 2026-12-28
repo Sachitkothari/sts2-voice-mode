@@ -15,9 +15,14 @@
     </ItemGroup>
 
     <!-- Reference the game's own assemblies so versions always match the installed game. -->
-    <ItemGroup>
+    <ItemGroup Condition="Exists('$(GameData)\sts2.dll')">
       <Reference Include="sts2"><HintPath>$(GameData)\sts2.dll</HintPath><Private>false</Private></Reference>
       <Reference Include="GodotSharp"><HintPath>$(GameData)\GodotSharp.dll</HintPath><Private>false</Private></Reference>
       <Reference Include="0Harmony"><HintPath>$(GameData)\0Harmony.dll</HintPath><Private>false</Private></Reference>
+    </ItemGroup>
+
+    <!-- No game on this PC (e.g. the GitHub release build): compile against stripped reference assemblies instead. -->
+    <ItemGroup Condition="!Exists('$(GameData)\sts2.dll')">
+      <PackageReference Include="lamali.StS2.RefLib" Version="0.113.0" ExcludeAssets="runtime" PrivateAssets="all" />
     </ItemGroup>
 </Project>

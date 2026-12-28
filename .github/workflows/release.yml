@@ -1,0 +1,77 @@
+# Tests every push. Pushing a version tag (e.g. v1.0.1) also publishes the download on the Releases page.
+name: Build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.13"}
+      - run: pip install -q pytest -r packaging/requirements-build.txt
+      - run: python -m pytest -q tests
+
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.13"}
+      - uses: actions/setup-dotnet@v6
+        with: {dotnet-version: "9.0.x"}
+      - run: pip install -q -r packaging/requirements-build.txt
+      - run: powershell -ExecutionPolicy Bypass -File packaging/build.ps1
+
+      - name: Check that the mod loads on supported game versions
+        shell: bash
+        run: |
+          dotnet build tools/apicheck -c Release -v q --nologo
+          for v in 0.111.1 0.113.1-beta 0.115.0-beta; do
+            curl -sSfL "https://api.nuget.org/v3-flatcontainer/book.sts2.reflib/$v/book.sts2.reflib.$v.nupkg" -o "build/ref-$v.zip"
+            python -m zipfile -e "build/ref-$v.zip" "build/ref-$v"
+            dotnet tools/apicheck/bin/Release/net9.0/apicheck.dll build/mod/sts2agent.dll "build/ref-$v/ref/net9.0"
+          done
+
+      - name: Check that the app understands speech
+        shell: bash
+        run: ./dist/Jarvis/Jarvis.exe --selftest
+
+      - name: Make the installer and the zip
+        shell: pwsh
+        run: |
+          $version = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}".TrimStart("v") } else { "0.0.0" }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DAppVersion=$version" packaging\installer.iss
+          if ($LASTEXITCODE) { throw "Installer failed" }
+          Compress-Archive dist\Jarvis dist\Jarvis-portable.zip
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Jarvis
+          path: |
+            dist/JarvisSetup.exe
+            dist/Jarvis-portable.zip
+          compression-level: 0
+          retention-days: 7
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: {name: Jarvis, path: out}
+      - run: gh release create "$GITHUB_REF_NAME" out/JarvisSetup.exe out/Jarvis-portable.zip --title "Jarvis $GITHUB_REF_NAME" --notes-file packaging/RELEASE_NOTES.md
+        env:
+          GH_TOKEN: ${{ github.token }}
