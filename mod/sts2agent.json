@@ -3,10 +3,10 @@
   "name": "Voice Control Bridge",
   "author": "sts2VoiceMode (fork of ndwang/sts2-ai-mod, MIT)",
   "description": "Exposes game state and player actions on localhost:57541 so a voice-control program can play for you. Adds no content.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "has_pck": false,
   "has_dll": true,
   "dependencies": [],
   "affects_gameplay": false,
-  "min_game_version": "0.113.0"
+  "min_game_version": "0.111.0"
 }

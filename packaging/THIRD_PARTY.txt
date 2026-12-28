@@ -1,0 +1,15 @@
+Jarvis for Slay the Spire 2 includes the following third-party work.
+
+- sts2-ai-mod by Ningdong Wang (the game mod is a modified version of it). MIT License, see mod\LICENSE.
+  https://github.com/ndwang/sts2-ai-mod
+- openWakeWord by David Scripka. Code: Apache License 2.0. The wake word models included here
+  (hey_jarvis, melspectrogram, embedding_model) are licensed CC BY-NC-SA 4.0 (non-commercial use only) and are unmodified.
+  https://github.com/dscripka/openWakeWord   https://creativecommons.org/licenses/by-nc-sa/4.0/
+- Silero VAD model by Silero Team. MIT License. https://github.com/snakers4/silero-vad
+- Whisper base.en speech model by OpenAI, converted by Systran. MIT License.
+  https://huggingface.co/Systran/faster-whisper-base.en
+- faster-whisper (MIT), CTranslate2 (MIT), ONNX Runtime (MIT), NumPy (BSD-3-Clause), RapidFuzz (MIT),
+  sounddevice (MIT) with PortAudio (MIT), Requests (Apache-2.0), tokenizers and huggingface_hub (Apache-2.0),
+  pywin32 (PSF), and Python (PSF License).
+
+Slay the Spire 2 is made by Mega Crit, who are not involved in this project.

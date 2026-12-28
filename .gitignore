@@ -9,3 +9,8 @@ mod/bin/
 mod/obj/
 mod/CommunicationMod/
 mod/sts2-decompiled/
+
+build/
+dist/
+tools/apicheck/bin/
+tools/apicheck/obj/
